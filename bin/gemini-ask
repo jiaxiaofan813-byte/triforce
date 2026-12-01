@@ -1,0 +1,56 @@
+#!/bin/zsh
+# gemini-ask —【Triforce · 智慧 Wisdom】让 Claude 请 Gemini（Antigravity CLI，agy）当军师：只读、只回答，不改任何文件。
+# 用法：
+#   gemini-ask <目录> "问题"          # 独立出方案 / 给意见
+#   gemini-ask --copy <目录> "任务"   # 当文案和交互顾问
+#   gemini-ask --deep ...             # 本次用 xhigh 推理（默认 high）
+set -euo pipefail
+
+MODEL="${GEMINI_ASK_MODEL:-}"   # 留空用 Antigravity 默认模型；可选值见 agy models
+EFFORT="high"
+MODE="plan"; POS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --copy) MODE="copy"; shift ;;
+    --deep) EFFORT="xhigh"; shift ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -*) echo "未知选项：$1" >&2; exit 2 ;;
+    *) POS+=("$1"); shift ;;
+  esac
+done
+(( ${#POS[@]} == 2 )) || { echo "用法：gemini-ask [--copy] [--deep] <目录> \"问题\"" >&2; exit 2; }
+DIR="${POS[1]}"; TASK="${POS[2]}"
+[[ -d "$DIR" ]] || { echo "目录不存在：$DIR" >&2; exit 2; }
+
+if [[ "$MODE" == "copy" ]]; then
+  RULES="你是界面文案和交互顾问。只读当前目录，不修改任何文件。
+- 用说人话的方式重写文案：短、直接、让第一次用的人一眼知道能做什么。
+- 每条修改给出：原文 → 建议 → 一句理由。交互问题单独列出。
+- 不编造产品做不到的功能，不替产品做承诺；拿不准的标“推测”。"
+else
+  RULES="你是独立出方案的顾问。只读当前目录，不修改任何文件，不运行会改变状态的命令。
+- 先看代码和资料再下判断；每个关键判断注明依据（文件路径或你看到的内容），没核实的标“推测”。
+- 用中文，结构：结论与推荐 → 方案要点 → 风险与取舍 → 你需要确认的问题。"
+fi
+
+# 只读权限：只放行查看类命令，禁止一切写文件；其他命令落到“询问”，无界面模式下会被自动拒绝。
+SETTINGS='{"permissions":{
+  "allow":["command(ls)","command(cat)","command(head)","command(tail)","command(wc)","command(grep)","command(rg)","command(tree)","command(file)","command(find)",
+           "command(git log)","command(git show)","command(git diff)","command(git status)","command(git ls-files)","command(git grep)","command(git blame)"],
+  "deny":["write_file(*)","command(regex:find .*-(delete|exec|execdir|ok|fprint).*)","command(rm)","command(mv)","command(cp)","command(sudo)","command(curl)","command(wget)","command(git push)","command(git commit)"]}}'
+
+LOG_DIR="$HOME/.local/state/ai-team/gemini"; mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
+
+ARGS=(--mode plan --sandbox --effort "$EFFORT" --print-timeout 900s --settings "$SETTINGS")
+[[ -n "$MODEL" ]] && ARGS+=(--model "$MODEL")
+
+cd "$DIR"
+TOOLS="查看文件优先用你内置的读文件、列目录、搜索工具；要用终端命令时一次只跑一条，不用 && ; | 等连接符，只用 ls、cat、head、tail、grep、rg、find、git log/show/diff/status 这类只读命令，其他命令会被拒绝。"
+# 注意：-p 必须放最后，紧跟提示词
+agy "${ARGS[@]}" -p "$RULES
+$TOOLS
+
+任务：
+$TASK" 2>&1 | tee "$LOG"
+echo "\n[gemini-ask 🔺智慧] 日志：$LOG"

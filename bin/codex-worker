@@ -1,0 +1,51 @@
+#!/bin/zsh
+# codex-worker —【Triforce · 力量 Power】让 Claude 把成块的活派给 Codex（GPT）。
+# 用法：
+#   codex-worker <工作目录> "任务"
+#   codex-worker --resume <会话ID> <工作目录> "追加指令"
+#   codex-worker --deep ...      # 本次用 xhigh 推理（默认 high）
+# 约束：Codex 只能写 <工作目录>，不能联网；装依赖、联网测试、提交推送都留给 Claude。
+set -euo pipefail
+
+MODEL="${CODEX_WORKER_MODEL:-gpt-6.2-astra}"
+EFFORT="high"
+RESUME_ID=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --deep) EFFORT="xhigh"; shift ;;
+    --resume) RESUME_ID="${2:?--resume 需要会话ID}"; shift 2 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) break ;;
+  esac
+done
+
+DIR="${1:?缺少工作目录}"; TASK="${2:?缺少任务描述}"
+[[ -d "$DIR" ]] || { echo "工作目录不存在：$DIR" >&2; exit 2; }
+DIR="$(cd "$DIR" && pwd)"
+
+RULES="你是被派来干活的工程师，只在当前工作目录内修改文件。
+- 不装依赖、不联网、不提交、不推送；需要这些就在最后说明。
+- 严格按任务里的接口和验收标准做；任务里的事实有问题，先指出，不要照错的执行。
+- 做完用中文简短交代：改了哪些文件、怎么验证的、还有什么没做或不确定。"
+
+LOG_DIR="$HOME/.local/state/ai-team/codex"; mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
+
+COMMON=(-m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" -c 'approval_policy="never"'
+        -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=false'
+        --skip-git-repo-check)
+
+cd "$DIR"
+if [[ -n "$RESUME_ID" ]]; then
+  codex exec resume "${COMMON[@]}" "$RESUME_ID" "$TASK" 2>&1 | tee "$LOG"
+else
+  codex exec "${COMMON[@]}" -C "$DIR" "$RULES
+
+任务：
+$TASK" 2>&1 | tee "$LOG"
+fi
+
+SID="$(grep -m1 -iE 'session id' "$LOG" | sed -E 's/.*session id:?[[:space:]]*//I' || true)"
+echo "\n[codex-worker 🔺力量] 日志：$LOG"
+[[ -n "$SID" ]] && echo "[codex-worker 🔺力量] 会话ID：$SID（追加用 codex-worker --resume $SID \"$DIR\" \"…\"）"

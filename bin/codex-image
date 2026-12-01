@@ -1,0 +1,42 @@
+#!/bin/zsh
+# codex-image —【Triforce · 力量 Power】让 Claude 请 Codex（GPT 图片生成）出图。
+# 用法：
+#   codex-image <输出文件.png> "画面描述"
+#   codex-image --ref <参考图> [--ref <参考图2>] <输出文件.png> "怎么改/参照什么"
+# 只出图，不改其他文件；图片保存到指定路径。
+set -euo pipefail
+
+REFS=(); POS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ref) [[ -f "${2:-}" ]] || { echo "参考图不存在：${2:-}" >&2; exit 2; }
+           REFS+=(-i "$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); shift 2 ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -*) echo "未知选项：$1" >&2; exit 2 ;;
+    *) POS+=("$1"); shift ;;
+  esac
+done
+(( ${#POS[@]} == 2 )) || { echo "用法：codex-image [--ref 参考图] <输出文件.png> \"画面描述\"" >&2; exit 2; }
+
+OUT="${POS[1]}"; PROMPT="${POS[2]}"
+OUT_DIR="$(mkdir -p "$(dirname "$OUT")" && cd "$(dirname "$OUT")" && pwd)"
+OUT_NAME="$(basename "$OUT")"
+
+LOG_DIR="$HOME/.local/state/ai-team/image"; mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
+
+codex exec -c 'approval_policy="never"' -c 'sandbox_mode="workspace-write"' \
+  -c 'sandbox_workspace_write.network_access=false' --skip-git-repo-check \
+  -C "$OUT_DIR" "${REFS[@]}" -- \
+  "用你的图片生成工具出一张图，只保存为当前目录下的 $OUT_NAME，不创建或修改其他文件。
+$( (( ${#REFS[@]} )) && echo "附带的图片是参考图。" )
+画面要求：
+$PROMPT
+
+完成后只回复一行：文件路径和图片尺寸。" 2>&1 | tee "$LOG" | tail -5
+
+if [[ -f "$OUT_DIR/$OUT_NAME" ]]; then
+  echo "[codex-image 🔺力量] 已生成：$OUT_DIR/$OUT_NAME"
+else
+  echo "[codex-image 🔺力量] 没有生成图片，详见日志：$LOG" >&2; exit 1
+fi
