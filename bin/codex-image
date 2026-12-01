@@ -3,7 +3,7 @@
 # 用法：
 #   codex-image <输出文件.png> "画面描述"
 #   codex-image --ref <参考图> [--ref <参考图2>] <输出文件.png> "怎么改/参照什么"
-# 只出图，不改其他文件；图片保存到指定路径。
+# 只出图，不改其他文件；图片保存到指定路径。调度用 GPT-6.2-Sol（图由图片生成工具画）。
 set -euo pipefail
 
 REFS=(); POS=()
@@ -25,7 +25,7 @@ OUT_NAME="$(basename "$OUT")"
 LOG_DIR="$HOME/.local/state/ai-team/image"; mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
 
-codex exec -c 'approval_policy="never"' -c 'sandbox_mode="workspace-write"' \
+codex exec -m "${CODEX_IMAGE_MODEL:-gpt-6.2-sol}" -c 'model_reasoning_effort="medium"' -c 'approval_policy="never"' -c 'sandbox_mode="workspace-write"' \
   -c 'sandbox_workspace_write.network_access=false' --skip-git-repo-check \
   -C "$OUT_DIR" "${REFS[@]}" -- \
   "用你的图片生成工具出一张图，只保存为当前目录下的 $OUT_NAME，不创建或修改其他文件。

@@ -6,6 +6,11 @@
 #   gemini-ask --deep ...             # 本次用 xhigh 推理（默认 high）
 set -euo pipefail
 
+# 【已停用】Antigravity 条款不允许个人套餐把 agy 封装进 Claude Code 等第三方代理。
+# 恢复前需改为 Google AI Studio API Key 等合规方式。
+echo "[gemini-ask 🔺智慧] 已停用：个人 Antigravity 套餐不允许被第三方代理调用。这类工作请 Claude 自己完成。" >&2
+exit 3
+
 MODEL="${GEMINI_ASK_MODEL:-}"   # 留空用 Antigravity 默认模型；可选值见 agy models
 EFFORT="high"
 MODE="plan"; POS=()
@@ -42,8 +47,17 @@ SETTINGS='{"permissions":{
 LOG_DIR="$HOME/.local/state/ai-team/gemini"; mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
 
-ARGS=(--mode plan --sandbox --effort "$EFFORT" --print-timeout 900s --settings "$SETTINGS")
-[[ -n "$MODEL" ]] && ARGS+=(--model "$MODEL")
+# 选模型：优先 Gemini 4 Neon（需 Google AI Pro/Ultra 付费），账号没有就退回 Hydrogen。档位写在模型名里。
+if [[ -z "$MODEL" ]]; then
+  AVAILABLE="$(agy models 2>/dev/null || true)"
+  for fam in gemini-4-neon gemini-4-hydrogen; do
+    if grep -qE "^$fam-$EFFORT([[:space:]]|$)" <<<"$AVAILABLE"; then MODEL="$fam-$EFFORT"; break; fi
+  done
+fi
+echo "[gemini-ask 🔺智慧] 模型：${MODEL:-Antigravity 默认}" >&2
+
+ARGS=(--mode plan --sandbox --print-timeout 900s --settings "$SETTINGS")
+if [[ -n "$MODEL" ]]; then ARGS+=(--model "$MODEL"); else ARGS+=(--effort "$EFFORT"); fi
 
 cd "$DIR"
 TOOLS="查看文件优先用你内置的读文件、列目录、搜索工具；要用终端命令时一次只跑一条，不用 && ; | 等连接符，只用 ls、cat、head、tail、grep、rg、find、git log/show/diff/status 这类只读命令，其他命令会被拒绝。"

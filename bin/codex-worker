@@ -1,39 +1,59 @@
 #!/bin/zsh
-# codex-worker —【Triforce · 力量 Power】让 Claude 把成块的活派给 Codex（GPT）。
+# codex-worker —【Triforce · 力量 Power】让 Claude 把活派给 Codex（GPT）。
 # 用法：
-#   codex-worker <工作目录> "任务"
-#   codex-worker --resume <会话ID> <工作目录> "追加指令"
-#   codex-worker --deep ...      # 本次用 xhigh 推理（默认 high）
-# 约束：Codex 只能写 <工作目录>，不能联网；装依赖、联网测试、提交推送都留给 Claude。
+#   codex-worker <工作目录> "任务"              # 写代码：GPT-6.2-Astra，只能写工作目录
+#   codex-worker --plan <目录> "需求和背景"      # 只读，独立出方案：GPT-6.2-Astra
+#   codex-worker --review <目录> "审查范围"      # 只读，代码审查：GPT-6.2-Sol（--deep 时换 Astra xhigh）
+#   codex-worker [--plan|--review] --resume <会话ID> <目录> "追加指令"
+#   --deep：本次用 xhigh 推理（默认 high）
+# 约束：都不能联网；装依赖、联网测试、提交推送都留给 Claude。
 set -euo pipefail
 
-MODEL="${CODEX_WORKER_MODEL:-gpt-6.2-astra}"
-EFFORT="high"
-RESUME_ID=""
-
+MODE="work"; DEEP=0; RESUME_ID=""; POS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --deep) EFFORT="xhigh"; shift ;;
+    --plan) MODE="plan"; shift ;;
+    --review) MODE="review"; shift ;;
+    --deep) DEEP=1; shift ;;
     --resume) RESUME_ID="${2:?--resume 需要会话ID}"; shift 2 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
-    *) break ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -*) echo "未知选项：$1" >&2; exit 2 ;;
+    *) POS+=("$1"); shift ;;
   esac
 done
-
-DIR="${1:?缺少工作目录}"; TASK="${2:?缺少任务描述}"
+(( ${#POS[@]} == 2 )) || { echo "用法：codex-worker [--plan|--review] [--deep] [--resume ID] <目录> \"任务\"" >&2; exit 2; }
+DIR="${POS[1]}"; TASK="${POS[2]}"
 [[ -d "$DIR" ]] || { echo "工作目录不存在：$DIR" >&2; exit 2; }
 DIR="$(cd "$DIR" && pwd)"
 
-RULES="你是被派来干活的工程师，只在当前工作目录内修改文件。
+if (( DEEP )); then EFFORT="xhigh"; else EFFORT="high"; fi
+case "$MODE" in
+  work)
+    MODEL="${CODEX_WORKER_MODEL:-gpt-6.2-astra}"; SANDBOX="workspace-write"
+    RULES="你是被派来干活的工程师，只在当前工作目录内修改文件。
 - 不装依赖、不联网、不提交、不推送；需要这些就在最后说明。
 - 严格按任务里的接口和验收标准做；任务里的事实有问题，先指出，不要照错的执行。
-- 做完用中文简短交代：改了哪些文件、怎么验证的、还有什么没做或不确定。"
+- 做完用中文简短交代：改了哪些文件、怎么验证的、还有什么没做或不确定。" ;;
+  plan)
+    MODEL="gpt-6.2-astra"; SANDBOX="read-only"
+    RULES="你是独立出方案的架构师。只读，不修改任何文件，不运行会改变状态的命令。
+- 先读代码和资料再下判断；每个关键判断注明依据（文件路径、行号或你看到的内容），没核实的标“推测”。
+- 需求里的事实或做法有问题，直接指出并给替代做法。
+- 用中文，结构：结论与推荐 → 方案要点（数据、接口、模块划分、迁移步骤）→ 风险与取舍 → 需要确认的问题。" ;;
+  review)
+    if (( DEEP )); then MODEL="gpt-6.2-astra"; else MODEL="gpt-6.2-sol"; fi; SANDBOX="read-only"
+    RULES="你是代码审查员。只读，不修改任何文件。
+- 发现分两级：【挡合并】只限会算错钱、丢数据、越权、发错消息、让发布出事故的问题，必须写清在什么输入或状态下会发生；其余都是【建议】。
+- 每条给出：文件和行号 → 问题 → 怎么发生 → 建议改法。没有把握的标“推测”。
+- 不重复列同一类问题的延伸，同类合并成一条。用中文。" ;;
+esac
 
 LOG_DIR="$HOME/.local/state/ai-team/codex"; mkdir -p "$LOG_DIR"
-LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S).log"
+LOG="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$MODE.log"
+echo "[codex-worker 🔺力量] 模式：$MODE · 模型：$MODEL · 推理：$EFFORT · 沙盒：$SANDBOX" >&2
 
 COMMON=(-m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" -c 'approval_policy="never"'
-        -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=false'
+        -c "sandbox_mode=\"$SANDBOX\"" -c 'sandbox_workspace_write.network_access=false'
         --skip-git-repo-check)
 
 cd "$DIR"
@@ -47,5 +67,6 @@ $TASK" 2>&1 | tee "$LOG"
 fi
 
 SID="$(grep -m1 -iE 'session id' "$LOG" | sed -E 's/.*session id:?[[:space:]]*//I' || true)"
+FLAG=""; [[ "$MODE" != work ]] && FLAG="--$MODE "
 echo "\n[codex-worker 🔺力量] 日志：$LOG"
-[[ -n "$SID" ]] && echo "[codex-worker 🔺力量] 会话ID：$SID（追加用 codex-worker --resume $SID \"$DIR\" \"…\"）"
+[[ -n "$SID" ]] && echo "[codex-worker 🔺力量] 会话ID：$SID（追加用 codex-worker ${FLAG}--resume $SID \"$DIR\" \"…\"）"
