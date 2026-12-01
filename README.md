@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" width="120" alt="Triforce 图标：金色三角护符上镶着三颗宝石"></p>
+
 # 🔺 Triforce（三角神力）
 
 让 **Claude Code** 当总指挥，把 **Gemini** 和 **Codex（GPT）** 当帮手的一套多模型协同脚本。
